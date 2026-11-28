@@ -3,6 +3,7 @@
  * @brief A class which encapsulates a single worker thread
  *
  */
+#pragma once
 
 #include <barrier>
 #include <condition_variable>
@@ -19,15 +20,13 @@ namespace orq::service {
 
 class Worker {
    public:
-    Worker(int rank, std::shared_ptr<std::barrier<>> barrier, WorkerConfig w)
-        : terminate_(false),
-          b_(barrier),
+    Worker(const int rank, const std::shared_ptr<std::barrier<>>& barrier, const WorkerConfig w)
+        : rank_(rank),
           m_(std::make_unique<std::mutex>()),
           cv_(std::make_unique<std::condition_variable>()),
-          rank_(rank),
-          wc(w) {
-        thread_stopwatch::init_map(thread_.get_id());
-    }
+          b_(barrier),
+          wc(w),
+          terminate_(false) {}
 
     // Default move constructor
     // (This is necessary because std::thread lives inside this object, and
@@ -56,7 +55,7 @@ class Worker {
      */
     void addTask(std::unique_ptr<Task>&& t) {
         {
-            std::lock_guard<std::mutex> lock(*m_);
+            std::lock_guard lock(*m_);
             q_.push(std::move(t));
         }
         cv_->notify_all();
@@ -64,14 +63,14 @@ class Worker {
 
     void stop() {
         {
-            std::lock_guard<std::mutex> lock(*m_);
+            std::lock_guard lock(*m_);
             terminate_ = true;
         }
 
         cv_->notify_all();
     }
 
-    bool start_malicious_check() {
+    [[nodiscard]] bool start_malicious_check() const {
         bool ok = proto_8->start_malicious_check();
         ok &= proto_16->start_malicious_check();
         ok &= proto_32->start_malicious_check();
@@ -80,7 +79,7 @@ class Worker {
         return ok;
     }
 
-    bool finalize_malicious_check() {
+    [[nodiscard]] bool finalize_malicious_check() const {
         bool ok = proto_8->finalize_malicious_check();
         ok &= proto_16->finalize_malicious_check();
         ok &= proto_32->finalize_malicious_check();
@@ -89,7 +88,7 @@ class Worker {
         return ok;
     }
 
-    void reset_malicious_state() {
+    void reset_malicious_state() const {
         proto_8->reset_malicious_state();
         proto_16->reset_malicious_state();
         proto_32->reset_malicious_state();
@@ -97,7 +96,7 @@ class Worker {
         proto_128->reset_malicious_state();
     }
 
-    void print_statistics() {
+    void print_statistics() const {
         proto_8->print_statistics();
         proto_16->print_statistics();
         proto_32->print_statistics();
@@ -105,7 +104,7 @@ class Worker {
         proto_128->print_statistics();
     }
 
-    void mark_statistics() {
+    void mark_statistics() const {
         proto_8->mark_statistics();
         proto_16->mark_statistics();
         proto_32->mark_statistics();
@@ -113,7 +112,7 @@ class Worker {
         proto_128->mark_statistics();
     }
 
-    void clear_statistics() {
+    void clear_statistics() const {
         proto_8->clear_statistics();
         proto_16->clear_statistics();
         proto_32->clear_statistics();
@@ -121,17 +120,17 @@ class Worker {
         proto_128->clear_statistics();
     }
 
-    orq::random::RandomnessManager* getRandManager() const {
+    [[nodiscard]] random::RandomnessManager* getRandManager() const {
         assert(rand_ != nullptr);
         return this->rand_.get();
     }
 
-    orq::Communicator* getCommunicator() const {
+    [[nodiscard]] Communicator* getCommunicator() const {
         assert(comm_ != nullptr);
         return this->comm_.get();
     }
 
-    int getId() const { return wc.worker_id; }
+    [[nodiscard]] int getId() const { return wc.worker_id; }
 
     /**
      * @brief Return an instance of the protocol object specified by template argument
@@ -152,6 +151,9 @@ class Worker {
         } else if constexpr (std::is_same_v<T, __int128_t>) {
             return proto_128;
         }
+        static_assert(sizeof(T) == 0,
+                      "Worker::get_proto_instance<T>(): unsupported type T. Supported types "
+                      "are int8_t, int16_t, int32_t, int64_t and __int128_t.");
     }
 
     /**
@@ -174,6 +176,10 @@ class Worker {
         } else if constexpr (std::is_same_v<T, __int128_t>) {
             return &Worker::proto_128;
         }
+        static_assert(sizeof(T) == 0,
+                      "Worker::get_proto_member<T>(): unsupported type T. Supported types "
+                      "are int8_t, int16_t, int32_t, int64_t and __int128_t.");
+
     }
 
     template <typename T, typename PF>
@@ -195,7 +201,7 @@ class Worker {
      * @param r
      */
     void attach(std::unique_ptr<Communicator>&& c,
-                std::unique_ptr<orq::random::RandomnessManager>&& r) {
+                std::unique_ptr<random::RandomnessManager>&& r) {
         assert(c != nullptr && r != nullptr);
         comm_ = std::move(c);
         rand_ = std::move(r);
@@ -220,7 +226,7 @@ class Worker {
      *
      * @param r
      */
-    void attach_rand(std::unique_ptr<orq::random::RandomnessManager>&& r) {
+    void attach_rand(std::unique_ptr<random::RandomnessManager>&& r) {
         assert(r != nullptr);
         rand_ = std::move(r);
     }
@@ -252,7 +258,7 @@ class Worker {
             b_->arrive_and_wait();
 
             {
-                std::unique_lock<std::mutex> lock(*m_);
+                std::unique_lock lock(*m_);
 
                 // wait until a new task, or time to exit
                 cv_->wait(lock, [this] { return !q_.empty() || terminate_; });
@@ -278,7 +284,7 @@ class Worker {
     // This thread's communicator...
     std::unique_ptr<Communicator> comm_;
     // ...randomness manager...
-    std::unique_ptr<orq::random::RandomnessManager> rand_;
+    std::unique_ptr<random::RandomnessManager> rand_;
     // ...and task queue.
     std::queue<std::unique_ptr<Task>> q_;
 
