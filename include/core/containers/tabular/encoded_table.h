@@ -59,13 +59,13 @@
 #ifdef INSTRUMENT_TABLES
 #define PRINT_TABLE_INSTRUMENT(...) single_cout(__VA_ARGS__)
 #define BEGIN_TABLE_PROFILING()                                                                    \
-    stopwatch::profile_comm("other", thread_stopwatch::get_aggregate_comm(runTime->getPartyID())); \
+    stopwatch::profile_comm("other", thread_stopwatch::comm_seconds(runTime->getPartyID())); \
     stopwatch::profile_timepoint("other");
 
 #define END_TABLE_PROFILING(LABEL)                \
     stopwatch::profile_timepoint("table." LABEL); \
     stopwatch::profile_comm("table." LABEL,       \
-                            thread_stopwatch::get_aggregate_comm(runTime->getPartyID()));
+                            thread_stopwatch::comm_seconds(runTime->getPartyID()));
 
 #else
 #define PRINT_TABLE_INSTRUMENT(...)

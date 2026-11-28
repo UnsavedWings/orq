@@ -242,6 +242,8 @@ class Worker {
 
    private:
     void run() {
+        thread_stopwatch::bind_worker(wc.worker_id);
+
 #ifdef MPC_PROTOCOL_FANTASTIC_FOUR
         math::setup_NTL_4pc_hash_check();
 #endif

@@ -3,14 +3,20 @@
 #include <unistd.h>
 
 #include <array>
+#include <cassert>
+#include <cstdint>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <fstream>
 #include <iostream>
-#include <map>
-#include <ranges>
 #include <sstream>
 #include <stdexcept>
+#include <string>
 #include <thread>
+#include <vector>
+
+using namespace std::chrono;
 
 // TODO: maybe move these to utility file or something
 
@@ -72,213 +78,270 @@ inline std::string hostname() {
 }
 
 namespace orq::instrumentation::thread_stopwatch {
-/**
- * @brief Map from thread ID to timing information. Switching to atomic u64 for
- * communication timing purposes only.
- *
- * TODO: revert this to fix `write`
- *
- */
-inline std::map<int64_t, std::atomic_uint64_t> timing;
 
 /**
- * @brief Get the current time of `steady_clock` in nanoseconds.
- *
- * @return uint64_t
+ * @brief Category of an instrumented block. Time is aggregated per thread per label.
  */
-inline uint64_t get_now_ns() {
-    const auto now = std::chrono::steady_clock::now();
-    return std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
+enum class Label : uint8_t {
+    NONE,
+    COMM,
+    WAIT,
+    COUNT  // not a real label: the number of labels, used to size arrays
+};
+inline constexpr size_t NUM_LABELS = static_cast<size_t>(Label::COUNT);
+
+// At most 256 workers, plus the main thread.
+inline constexpr size_t MAX_WORKERS = 256;
+inline constexpr size_t MAX_SLOTS = MAX_WORKERS + 1;
+
+/**
+ * @brief Per-thread accumulators. Each thread writes only to its own slot, so
+ * there is no insertion into shared structures and no write/write races.
+ * Padded to a cache line to avoid false sharing between threads.
+ */
+struct alignas(64) Slot {
+    std::array<std::atomic_uint64_t, NUM_LABELS> ns{};
+};
+
+/**
+ * @brief Slot 0 is the main thread; slot `i + 1` is worker `i`. Statically
+ * allocated, so it is valid from program start and never reallocates.
+ */
+inline std::array<Slot, MAX_SLOTS> slots{};
+
+/**
+ * @brief Slot index of the current thread. Defaults to 0 (main thread); workers
+ * set it once with `bind_worker`.
+ */
+inline thread_local size_t tl_slot = 0;
+
+/**
+ * @brief Bind the calling thread to the slot of worker `worker_id`. Call once
+ * at the start of the worker's thread function.
+ */
+inline void bind_worker(const int worker_id) {
+    assert(worker_id >= 0 && static_cast<size_t>(worker_id) < MAX_WORKERS);
+    tl_slot = static_cast<size_t>(worker_id) + 1;
 }
 
-// NOTE: Format of timing store has changed, so `write` not currently supported.
-// We can replace this later as we considered better ways to instrument the code
+/**
+ * @brief Get the current time of `steady_clock` as a time point.
+ */
+inline auto get_now() { return steady_clock::now(); }
 
-// void write(int pid = 0) {
-//     if (pid != 0) {
-//         return;
-//     }
-
-//     if (timing.empty()) {
-//         std::cerr << "No events recorded!\n";
-//         return;
-//     }
-
-//     auto host = hostname();
-
-//     auto filename = "thread-" + std::to_string(getpid()) + "-out.csv";
-//     std::ofstream csv(filename);
-//     if (!csv.is_open()) {
-//         std::cerr << "Could not open csv file " << filename << " for thread timeline output\n";
-//         return;
-//     }
-
-//     // output meta
-//     csv << "# host: " << host << std::endl;
-//     csv << "# nproc: " << exec("nproc");
-//     csv << "# protocol: " << PROTOCOL_NUM << std::endl;
-
-//     csv << "# cmdline: ";
-//     std::ifstream cmdlineFile("/proc/self/cmdline", std::ios::binary);
-//     if (cmdlineFile) {
-//         std::vector<char> cmdline((std::istreambuf_iterator<char>(cmdlineFile)),
-//                                   std::istreambuf_iterator<char>());
-
-//         // Replace all null characters with spaces
-//         std::replace(cmdline.begin(), cmdline.end(), '\0', ' ');
-
-//         // Print the modified cmdline string
-//         csv << std::string(cmdline.begin(), cmdline.end()) << std::endl;
-//     } else {
-//         csv << "unavailable" << std::endl;
-//     }
-
-//     try {
-//         std::string gitCommit = exec("git rev-parse HEAD");
-//         std::string gitBranch = exec("git rev-parse --abbrev-ref HEAD");
-//         std::string gitStatus = exec("git status --porcelain");
-
-//         csv << "# branch: " << gitBranch;
-//         csv << "# commit: " << gitCommit;
-
-//         if (gitStatus.empty()) {
-//             csv << "# status: clean" << std::endl;
-//         } else {
-//             csv << "# status: " << std::endl;
-//             csv << prependHash(gitStatus);
-//         }
-//     } catch (const std::exception& e) {
-//         csv << "# git failure: " << e.what() << std::endl;
-//     }
-
-//     csv << "#\ntid,t_start,elapsed,meta\n";
-
-//     for (const auto& [tid, deq] : timing) {
-//         for (const auto& [ts, te, m] : deq) {
-//             csv << tid << "," << ts << "," << te << "," << m << "\n";
-//         }
-//     }
-
-//     csv.close();
-
-//     std::cout << host << ": wrote to " << filename << "\n";
-// }
+inline auto get_duration_ns(const time_point<steady_clock>& start,
+                            const time_point<steady_clock>& end) {
+    return duration_cast<nanoseconds>(end - start).count();
+}
 
 /**
- * @brief Return the sum of all measured timing events. TODO: this is
- * incorrectly named; does not apply only to communication.
- *
- * @param pid
- * @return double
+ * @brief Human-readable name of a label, used in the CSV output.
  */
-inline double get_aggregate_comm(const int pid = 0) {
+inline const char* label_name(const Label label) {
+    switch (label) {
+        case Label::NONE:
+            return "none";
+        case Label::COMM:
+            return "comm";
+        case Label::WAIT:
+            return "wait";
+        default:
+            return "unknown";
+    }
+}
+
+/**
+ * @brief Write the accumulated timing data to `thread-<pid>-out.csv`. Only party
+ * 0 writes. The file starts with `#`-prefixed metadata (host, command line, git
+ * state), followed by one row per (thread, label) with a non-zero total:
+ *
+ *   thread,label,elapsed_ns
+ *
+ * `thread` is the slot index: 0 is the main thread, `i + 1` is worker `i`.
+ * Does not reset the counters.
+ *
+ * @param pid party id
+ */
+inline void write(const int pid = 0) {
+    if (pid != 0) {
+        return;
+    }
+
+    const auto host = hostname();
+
+    const auto filename = "thread-" + std::to_string(getpid()) + "-out.csv";
+    std::ofstream csv(filename);
+    if (!csv.is_open()) {
+        std::cerr << "Could not open csv file " << filename << " for thread timeline output\n";
+        return;
+    }
+
+    // Write `# key: value`, making sure the line is newline-terminated even if
+    // the command produced no output (e.g. `nproc` on macOS, git outside a repo).
+    auto meta = [&csv](const char* key, const std::string& value) {
+        csv << "# " << key << ": " << (value.empty() ? "unavailable\n" : value);
+        if (!value.empty() && value.back() != '\n') csv << "\n";
+    };
+
+    // output meta
+    csv << "# host: " << host << std::endl;
+    meta("nproc", exec("nproc 2>/dev/null"));
+#ifdef PROTOCOL_NUM
+    csv << "# protocol: " << PROTOCOL_NUM << std::endl;
+#endif
+
+    csv << "# cmdline: ";
+    std::ifstream cmdlineFile("/proc/self/cmdline", std::ios::binary);
+    if (cmdlineFile) {
+        std::vector<char> cmdline((std::istreambuf_iterator<char>(cmdlineFile)),
+                                  std::istreambuf_iterator<char>());
+
+        // Replace all null characters with spaces
+        std::ranges::replace(cmdline, '\0', ' ');
+
+        csv << std::string(cmdline.begin(), cmdline.end()) << std::endl;
+    } else {
+        csv << "unavailable" << std::endl;
+    }
+
+    try {
+        const std::string gitCommit = exec("git rev-parse HEAD 2>/dev/null");
+        const std::string gitBranch = exec("git rev-parse --abbrev-ref HEAD 2>/dev/null");
+        const std::string gitStatus = exec("git status --porcelain 2>/dev/null");
+
+        meta("branch", gitBranch);
+        meta("commit", gitCommit);
+
+        if (gitStatus.empty()) {
+            csv << "# status: clean" << std::endl;
+        } else {
+            csv << "# status: " << std::endl;
+            csv << prependHash(gitStatus);
+        }
+    } catch (const std::exception& e) {
+        csv << "# git failure: " << e.what() << std::endl;
+    }
+
+    csv << "#\nthread,label,elapsed_ns\n";
+
+    for (size_t t = 0; t < MAX_SLOTS; ++t) {
+        for (size_t l = 0; l < NUM_LABELS; ++l) {
+            const uint64_t ns = slots[t].ns[l].load(std::memory_order_relaxed);
+            if (ns != 0) {
+                csv << t << "," << label_name(static_cast<Label>(l)) << "," << ns << "\n";
+            }
+        }
+    }
+
+    csv.close();
+
+    std::cout << host << ": wrote to " << filename << "\n";
+}
+
+/**
+ * @brief Sum the time (in nanoseconds) recorded under `label` across all
+ * threads. Does not modify the counters; see `reset`.
+ */
+inline uint64_t collect(const Label label) {
+    uint64_t total = 0;
+    for (const auto& [ns] : slots) {
+        total += ns[static_cast<size_t>(label)].load(std::memory_order_relaxed);
+    }
+    return total;
+}
+
+/**
+ * @brief Largest time (in nanoseconds) recorded under `label` by any single
+ * thread. When workers run in parallel this approximates the time `label`
+ * contributed to wall-clock time, unlike `collect`, which sums across threads.
+ */
+inline uint64_t collect_max(const Label label) {
+    uint64_t max = 0;
+    for (const auto& [ns] : slots) {
+        max = std::max(max, ns[static_cast<size_t>(label)].load(std::memory_order_relaxed));
+    }
+    return max;
+}
+
+/**
+ * @brief Return the communication time (seconds, summed over all threads)
+ * accumulated since the last call, and reset the `COMM` counters. Intended for
+ * interval profiling (see `BEGIN_TABLE_PROFILING`). Returns 0 on parties other
+ * than 0, which are not profiled.
+ *
+ * Call from the main thread after the runtime has synchronized with the
+ * workers.
+ */
+inline double comm_seconds(const int pid = 0) {
     if (pid != 0) return 0;
 
     uint64_t total_ns = 0;
-
-    // RACE CONDITION:
-    // Worker threads update their `InstrumentBlock`s just before returning,
-    // but the destructor is called *after* the relevant barrier returns.
-    // Therefore, the main thread might return from the runtime (and call this
-    // function) before a thread has finished updating, and start iterating
-    // through a map which is about to be updated.
-    //
-    // I "fixed" this for now by removing instrumentation from the runtime: we
-    // only care about communication for this test.
-
-    for (auto& u : timing | std::views::values) {
-        // increment our counter and reset `u` to 0.
-        total_ns += u.exchange(0);
+    for (auto& [ns] : slots) {
+        total_ns += ns[static_cast<size_t>(Label::COMM)].exchange(0, std::memory_order_relaxed);
     }
-
     return static_cast<double>(total_ns) / 1e9;
 }
 
 /**
- * @brief Initialize the timing map for thread id `tid`.
- *
- * @param tid
+ * @brief Reset the counters for `label` to 0 in all threads.
  */
-inline void init_map(const std::thread::id tid) { timing[std::hash<std::thread::id>{}(tid)] = 0; }
+inline void reset(const Label label) {
+    for (auto& [ns] : slots) {
+        ns[static_cast<size_t>(label)].store(0, std::memory_order_relaxed);
+    }
+}
+
+/**
+ * @brief Reset the counters for all labels to 0 in all threads.
+ */
+inline void reset() {
+    for (auto& [ns] : slots) {
+        for (auto& c : ns) c.store(0, std::memory_order_relaxed);
+    }
+}
 
 /**
  * @brief A utility class to measure the time taken in a given C++ code block.
- * Instantiate a named instance of this class at, or near, the start of a block.
- * The `constructor` of this class will record the current time, and the
- * `destructor` (which fires when the block completes) computes the elapsed time
- * and stores it in the `timing` map. `InstrumentBlock` records the time between
- * its _construction_ and the end of the block. Thus it need not time an entire
- * block.
- *
- * The string `meta` passed in the constructor labels a block. This information
- * is saved to the output file and can be used by later analysis scripts.
- *
- * It may be possible to use `InstrumentBlock` in other, non-block, contexts, by
- * taking advantage of C++ scoping rules. This behavior has not been tested.
+ * Instantiate a named instance at, or near, the start of a block. The
+ * constructor records the current time; the destructor adds the elapsed time to
+ * the calling thread's slot under the given `Label`.
  *
  * WARNING: without an object name, the compiler will immediately destroy the
  * object, and no timing information will be available. That is,
  * ```
- * InstrumentBlock _ib{"wait"}
+ * InstrumentBlock _ib{Label::WAIT};
  * ```
  * works, but
  * ```
- * InstrumentBlock{"wait"}
+ * InstrumentBlock{Label::WAIT};
  * ```
  * will not.
  */
 class InstrumentBlock {
-    const int64_t tid;
-    const uint64_t start;
-    uint64_t end;
-
-    const std::string meta;
-
    public:
+    // Kept for source compatibility with `InstrumentBlock::Label`.
+    using Label = thread_stopwatch::Label;
+
 #ifdef INSTRUMENT_THREADS
-    /**
-     * @brief Default constructor with a fixed thread id
-     *
-     * @param tid thread id
-     * @param meta additional information to attach to this instrumented block
-     */
-    InstrumentBlock(int64_t tid, const std::string& meta = "")
-        : tid(tid), start(get_now_ns()), meta(meta) {}
+    explicit InstrumentBlock(const Label label = Label::NONE)
+        : start(get_now()), label(label) {}
 
-    /**
-     * @brief Auto-ID assigning constructor. Use the hash of the thread ID:
-     * this is meaningless but guaranteed to be unique.
-     *
-     * @param meta optional metadata for this timepoint.
-     */
-    InstrumentBlock(const std::string& meta = "")
-        : tid(std::hash<std::thread::id>{}(std::this_thread::get_id())),
-          start(get_now_ns()),
-          meta(meta) {}
-
-    /**
-     * @brief Destructor. Get the elapsed time and save it.
-     *
-     */
     ~InstrumentBlock() {
-        end = get_now_ns();
-        // timing[tid].push_back({start, end - start, meta});
-        timing[tid] += end - start;
+        const auto d = get_duration_ns(start, get_now());
+        slots[tl_slot].ns[static_cast<size_t>(label)].fetch_add(
+            static_cast<uint64_t>(d), std::memory_order_relaxed);
     }
+
+   private:
+    const time_point<steady_clock> start;
+    const Label label;
 #else
     /**
-     * @brief Default constructor when INSTRUMENT_THREADS is not defined. This
-     * constructor is provided so that ORQ can be compiled without thread
-     * profiling, but without having to remove `InstrumentBlock`s sprinkled
-     * throughout the codebase. When profiling is turned off, the constructor
-     * does nothing and we use the default destructor.
-     *
-     * @tparam T
-     * @param args
+     * @brief No-op when INSTRUMENT_THREADS is not defined, so instrumentation
+     * can stay in the codebase without cost.
      */
     template <typename... T>
-    explicit InstrumentBlock([[maybe_unused]] T... args) : tid(0), start(0), end(0) {}
-
+    explicit InstrumentBlock([[maybe_unused]] T... args) {}
 #endif
 };
 }  // namespace orq::instrumentation::thread_stopwatch

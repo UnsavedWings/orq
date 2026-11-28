@@ -99,7 +99,7 @@ class MPICommunicator : public Communicator {
         num_rounds += 1;
         auto _size = _shares.size();
         bytes_sent += sizeof(T) * _size;
-        thread_stopwatch::InstrumentBlock _ib("comm");
+        // thread_stopwatch::InstrumentBlock _ib(thread_stopwatch::Label::COMM);
         const int to_ind = (numParties + _id + this->currentId) % numParties;
         std::vector<MPI_Request> requests;
 
@@ -146,7 +146,7 @@ class MPICommunicator : public Communicator {
     template <typename T>
     void receiveShare_impl(T& _share, const PartyID _id) {
 #if defined(MPC_USE_MPI_COMMUNICATOR)
-        thread_stopwatch::InstrumentBlock _ib("comm");
+        // thread_stopwatch::InstrumentBlock _ib(thread_stopwatch::Label::COMM);
         const int source = (numParties + _id + this->currentId) % numParties;
         MPI_Recv(&_share, 1, MPI_type<T>::v, source, msg_tag, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
 #endif
@@ -160,7 +160,7 @@ class MPICommunicator : public Communicator {
     template <typename T>
     void receiveShares_impl(Vector<T>& _shares, const PartyID _id) {
 #if defined(MPC_USE_MPI_COMMUNICATOR)
-        thread_stopwatch::InstrumentBlock _ib("comm");
+        thread_stopwatch::InstrumentBlock _ib(thread_stopwatch::Label::COMM);
         std::vector<MPI_Request> requests;
 
         auto _size = _shares.size();
@@ -258,7 +258,7 @@ class MPICommunicator : public Communicator {
         num_rounds += 1;
         auto _size = _shares.size();
         bytes_sent += sizeof(T) * _size;
-        thread_stopwatch::InstrumentBlock _ib("comm");
+        thread_stopwatch::InstrumentBlock _ib(thread_stopwatch::Label::COMM);
         const int _destination = (numParties + destination + this->currentId) % numParties;
         const int _source = (numParties + source + this->currentId) % numParties;
 
@@ -324,8 +324,7 @@ class MPICommunicator : public Communicator {
 #if defined(MPC_USE_MPI_COMMUNICATOR)
         num_rounds += 1;
         bytes_sent += shares[0].size() * shares.size() * sizeof(T);
-        // bytes_sent
-        thread_stopwatch::InstrumentBlock _ib("comm");
+        thread_stopwatch::InstrumentBlock _ib(thread_stopwatch::Label::COMM);
         std::vector<MPI_Request> requests;
 
         assert(shares.size() == partyIDs.size());
@@ -377,7 +376,7 @@ class MPICommunicator : public Communicator {
     template <typename T>
     void receiveBroadcast_impl(std::vector<Vector<T>>& shares, const std::vector<PartyID>& partyID) {
 #if defined(MPC_USE_MPI_COMMUNICATOR)
-        thread_stopwatch::InstrumentBlock _ib("comm");
+        thread_stopwatch::InstrumentBlock _ib(thread_stopwatch::Label::COMM);
         std::vector<MPI_Request> requests;
 
         assert(shares.size() == partyID.size());
@@ -433,7 +432,7 @@ class MPICommunicator : public Communicator {
                              const std::vector<PartyID>& from_id) {
 #if defined(MPC_USE_MPI_COMMUNICATOR)
         num_rounds += 1;
-        thread_stopwatch::InstrumentBlock _ib("comm");
+        thread_stopwatch::InstrumentBlock _ib(thread_stopwatch::Label::COMM);
         std::vector<MPI_Request> send_requests;
         std::vector<MPI_Request> recv_requests;
         std::vector<int> expected_recv_sources;

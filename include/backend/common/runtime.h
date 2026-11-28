@@ -214,7 +214,7 @@ class RunTime {
      *
      */
     void main_thread_wait() const {
-        thread_stopwatch::InstrumentBlock _ib{"wait"};
+        thread_stopwatch::InstrumentBlock _ib{thread_stopwatch::Label::WAIT};
         barrier->arrive_and_wait();
     }
 

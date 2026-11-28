@@ -102,7 +102,7 @@ class NoCopyCommunicator : public Communicator {
     void sendShareGeneric(T share, PartyID _id) {
 #if defined(MPC_USE_NO_COPY_COMMUNICATOR)
         bytes_sent += sizeof(T);
-        thread_stopwatch::InstrumentBlock _ib("comm");
+        thread_stopwatch::InstrumentBlock _ib(thread_stopwatch::Label::COMM);
 
         int to_id =
             (numParties + _id + this->currentId) % numParties;  // Convert relative ID to PartyID
@@ -132,7 +132,7 @@ class NoCopyCommunicator : public Communicator {
 #if defined(MPC_USE_NO_COPY_COMMUNICATOR)
         auto _size = _shares.size();
         bytes_sent += (sizeof(T) * _size);
-        thread_stopwatch::InstrumentBlock _ib("comm");
+        thread_stopwatch::InstrumentBlock _ib(thread_stopwatch::Label::COMM);
 
         int to_id =
             (numParties + _id + this->currentId) % numParties;  // Convert relative ID to PartyID
@@ -157,7 +157,7 @@ class NoCopyCommunicator : public Communicator {
     template <typename T>
     void receiveShareGeneric(T& _share, PartyID _id) {
 #if defined(MPC_USE_NO_COPY_COMMUNICATOR)
-        thread_stopwatch::InstrumentBlock _ib("comm");
+        thread_stopwatch::InstrumentBlock _ib(thread_stopwatch::Label::COMM);
 
         int from_id =
             (numParties + _id + this->currentId) % numParties;  // Convert relative ID to PartyID
@@ -186,7 +186,7 @@ class NoCopyCommunicator : public Communicator {
     template <typename T>
     void receiveSharesGeneric(Vector<T>& _shareVector, PartyID _id) {
 #if defined(MPC_USE_NO_COPY_COMMUNICATOR)
-        thread_stopwatch::InstrumentBlock _ib("comm");
+        thread_stopwatch::InstrumentBlock _ib(thread_stopwatch::Label::COMM);
 
         auto _size = _shareVector.size();
 
@@ -238,7 +238,7 @@ class NoCopyCommunicator : public Communicator {
         auto _size = sent_shares.size();
 
         bytes_sent += (sizeof(T) * _size);
-        thread_stopwatch::InstrumentBlock _ib("comm");
+        thread_stopwatch::InstrumentBlock _ib(thread_stopwatch::Label::COMM);
 
         int to_id = (numParties + _to_id + this->currentId) % numParties;
         int from_id = (numParties + _from_id + this->currentId) % numParties;
@@ -285,7 +285,7 @@ class NoCopyCommunicator : public Communicator {
     template <typename T>
     void sendSharesGeneric(const std::vector<Vector<T>>& shares, std::vector<PartyID> partyID) {
 #if defined(MPC_USE_NO_COPY_COMMUNICATOR)
-        thread_stopwatch::InstrumentBlock _ib("comm");
+        thread_stopwatch::InstrumentBlock _ib(thread_stopwatch::Label::COMM);
 
         assert(shares.size() == partyID.size());
 
@@ -325,7 +325,7 @@ class NoCopyCommunicator : public Communicator {
     template <typename T>
     void receiveBroadcastGeneric(std::vector<Vector<T>>& shares, std::vector<PartyID> partyID) {
 #if defined(MPC_USE_NO_COPY_COMMUNICATOR)
-        thread_stopwatch::InstrumentBlock _ib("comm");
+        thread_stopwatch::InstrumentBlock _ib(thread_stopwatch::Label::COMM);
 
         assert(shares.size() == partyID.size());
 
@@ -397,7 +397,7 @@ class NoCopyCommunicator : public Communicator {
                                std::vector<Vector<T>>& received_shares, std::vector<PartyID> to_id,
                                std::vector<PartyID> from_id) {
 #if defined(MPC_USE_NO_COPY_COMMUNICATOR)
-        thread_stopwatch::InstrumentBlock _ib("comm");
+        thread_stopwatch::InstrumentBlock _ib(thread_stopwatch::Label::COMM);
 
         assert(shares.size() == to_id.size());
 
