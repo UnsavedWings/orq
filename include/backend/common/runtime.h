@@ -1215,9 +1215,9 @@ class RunTime {
      */
     void print_communicator_statistics() const {
 #ifdef PRINT_COMMUNICATOR_STATISTICS
-        constexpr std::string _spacer = " ";
+        const std::string _spacer = " ";
         const std::string title = "Communicator (Bytes sent):";
-        constexpr std::string lhs_prefix = "Thread ";
+        const std::string lhs_prefix = "Thread ";
 
         const int lhs_width = static_cast<int>(lhs_prefix.size())
             + static_cast<int>(std::ceil(std::log10(num_threads)))

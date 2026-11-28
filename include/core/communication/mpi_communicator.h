@@ -78,8 +78,8 @@ class MPICommunicator : public Communicator {
     template <typename T>
     void sendShare_impl(T share, const PartyID destination) {
 #if defined(MPC_USE_MPI_COMMUNICATOR)
-        bytes_sent += sizeof(T);
-        thread_stopwatch::InstrumentBlock _ib("comm");
+        // bytes_sent += sizeof(T);
+        // thread_stopwatch::InstrumentBlock _ib(thread_stopwatch::Label::COMM);
         const int dest = (numParties + destination + this->currentId) % numParties;
         MPI_Send(&share, 1, MPI_type<T>::v, dest, msg_tag, MPI_COMM_WORLD);
 #endif
@@ -87,7 +87,7 @@ class MPICommunicator : public Communicator {
 
     void sendShare(const int8_t share, const PartyID _id) override { sendShare_impl(share, _id); }
 
-    void sendShare(int16_t share, PartyID _id) override;
+    void sendShare(const int16_t share, const PartyID _id) override { sendShare_impl(share, _id); }
 
     void sendShare(const int32_t share, const PartyID _id) override { sendShare_impl(share, _id); }
 

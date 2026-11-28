@@ -44,6 +44,16 @@ if (DEFINED COMM)
     endif()
 endif(DEFINED COMM)
 
+option(PRINT_COMM_STATS "Print per-thread communicator byte statistics" OFF)
+if (PRINT_COMM_STATS)
+    add_compile_definitions(PRINT_COMMUNICATOR_STATISTICS)
+endif (PRINT_COMM_STATS)
+
+option(INSTRUMENT_THREADS "Instrument threads" OFF)
+if (INSTRUMENT_THREADS)
+    add_compile_definitions(INSTRUMENT_THREADS)
+endif (INSTRUMENT_THREADS)
+
 if (COMM_THREADS)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -D NOCOPY_COMMUNICATOR_THREADS=${COMM_THREADS}")
 endif (COMM_THREADS)
@@ -131,7 +141,10 @@ find_package(cryptoTools REQUIRED HINTS
         libOTe-install/lib/cmake/cryptoTools/
         libOTe-install/lib64/cmake/cryptoTools/
         build/libOTe-install/lib/cmake/cryptoTools/
-        build/libOTe-install/lib64/cmake/cryptoTools/)
+        build/libOTe-install/lib64/cmake/cryptoTools/
+        build/cryptoTools-install/lib/cmake/cryptoTools/
+        build/cryptoTools-install/lib64/cmake/cryptoTools/
+)
 list(APPEND LINK_LIBRARIES "oc::cryptoTools")
 
 function(add_secure_join target_name)
